@@ -4,6 +4,7 @@ read_when:
   - You want Knowledge to learn from your conversations or from Memory without asking each time
   - You are turning on the scheduled consolidation of unlinked claims
   - You want Granola meetings ingested into Knowledge automatically
+  - You want what your GBrain brain knows brought into Knowledge
   - You want Knowledge to learn from your Slack channels
   - A scribe shows Failing or Conversation not found on the Scribes tab
   - A scribe shows New run instructions after you update OpenClaw
@@ -27,6 +28,7 @@ which can be started again.
 | ------------------------ | --------------- | -------------------------------------------------------------------------------- | ------------------------------- |
 | Knowledge Consolidation  | Ongoing         | Weekly or nightly                                                                | `knowledge-claim-consolidation` |
 | Learn from conversations | Once or ongoing | Active only, or active and archived; starting 30 days, 90 days, all, or today    | `knowledge-ingest`              |
+| Learn from GBrain        | Once or ongoing | Pages changed in the last 30 days, every page, or from today                     | `knowledge-gbrain-ingest`       |
 | Learn from Granola       | Once or ongoing | Your meetings, or every meeting you can read; starting 7 days, 30 days, or today | `knowledge-meeting-ingest`      |
 | Learn from Memory        | Once            | `MEMORY.md`, daily notes, and the Dreaming diary (`DREAMS.md`)                   | `knowledge-ingest`              |
 | Learn from Slack         | Once or ongoing | Starting 7 days, 30 days, or today; Slack user token; direct messages            | `knowledge-source-ingest`       |
@@ -46,6 +48,16 @@ which can be started again.
   conversations daily at 4:00 AM in your time zone. Conversations already
   learned from are skipped. Defaults are active conversations from the last 30
   days.
+- **Learn from GBrain** reads the pages of your GBrain brain through the
+  [GBrain MCP server](#connect-gbrain) and brings the people, companies,
+  projects, decisions, and commitments in them into Knowledge, enriching the
+  pages Knowledge already has for those subjects. GBrain itself is never
+  changed. Ongoing runs follow one another until every page is in, then check
+  for new and changed pages every hour. Pages already in Knowledge are skipped
+  unless they changed. It keeps a checkpoint page,
+  `Knowledge scribe checkpoint · Learn from GBrain`, with the last page
+  finished, so a run continues where the last one stopped. Defaults are pages
+  changed in the last 30 days.
 - **Learn from Granola** turns each Granola meeting into a meeting page, updates
   the people, companies, and projects it discusses, and saves its decisions and
   commitments, through the [Granola plugin](#the-granola-plugin). Ongoing runs
@@ -91,6 +103,120 @@ The scribe keeps the meeting's Granola ID (the UUID in its
 `notes.granola.ai/d/…` link) on the meeting page. It retains the meeting notes
 and the full transcript as originals; a meeting without a transcript is not
 ingested.
+
+### Connect GBrain
+
+Learn from GBrain reads with two tools of GBrain's MCP server: `list_pages` to
+find new and changed pages, oldest first, and `get_page` for their content. It
+never calls a GBrain tool that writes. It does not need the
+[GBrain plugin](/plugins/gbrain): any GBrain the agent can use works, whatever
+the server's name and however it is connected.
+
+- **The GBrain plugin** sets up GBrain's service on this computer and adds it
+  as the `gbrain` MCP server.
+- **Your own GBrain over stdio**: an `mcp.servers` entry that runs
+  `gbrain serve`.
+- **Your own GBrain over HTTP**, on this computer or another one, such as a
+  brain on another Mac over Tailscale: an `mcp.servers` entry with its `/mcp`
+  URL and a GBrain API key.
+
+The Scribes tab checks which tools the agent sees, not which plugins are
+installed:
+
+| Shown                                                                          | Control             |
+| ------------------------------------------------------------------------------ | ------------------- |
+| Needs GBrain: install the GBrain plugin, or connect your own GBrain MCP server | **Connect GBrain…** |
+| GBrain connected, but it does not list list_pages and get_page to OpenClaw     | **How to fix…**     |
+| GBrain connected                                                               | None                |
+
+OpenClaw calls only the MCP tools a server lists when a turn starts. A server
+that GBrain's own setup made (`gbrain mcp expose`, which the GBrain plugin runs,
+or `gbrain setup`) lists only its memory tools (`recall`, `remember` and the
+other verbs) and keeps the others callable by name. Asking it with
+`request_tools` lists more only on a later turn, and a scribe run is one turn.
+So Learn from GBrain reads a brain once its server lists `list_pages` and
+`get_page`, and which tools a brain lists is your choice in GBrain, for example
+its `starter` surface:
+
+- **A GBrain service** (the GBrain plugin's, or your own `gbrain mcp expose`):
+  run `gbrain mcp expose --surface starter` with the options it was set up with
+  (the plugin uses `--no-tailscale --yes`).
+- **stdio**: a plain `gbrain serve` lists every tool. An entry that `gbrain
+  setup` wrote passes `--advertise verbs`; replace it with `--surface starter`.
+  Adding `--access read-only` also keeps every GBrain tool that writes out of
+  OpenClaw's reach.
+- **A brain you sign in to** (OAuth): on the brain's computer, run
+  `gbrain auth rescope-client <client_id> --surface starter`.
+- **Another computer**: run the same command on that computer.
+
+A stdio server opens the brain itself. On GBrain's default PGLite engine only one
+`gbrain serve` can, so a stdio server started for the scribe's conversation
+fails while another agent session holds the brain, and the run says so. Connect
+OpenClaw to GBrain over HTTP (the GBrain plugin or `gbrain mcp expose`) when
+several sessions share one brain.
+
+The tab reads the tools from the agent's latest conversation, which lists a
+server's tools only after a run has used it, so what it shows can predate a fix.
+It never blocks **Set up…**: a run without the tools stops with
+`Scribe status: failed` and says which case it hit.
+
+Every MCP server that lists both tools is one brain, and a run works through all
+of them, each with its own place in the checkpoint page. When two or more brains
+are connected, the start dialog lists them under **Brains** so one scribe can
+read only some, such as a team brain for a team agent. While every brain is
+ticked, the scribe reads every brain the agent is connected to, including ones
+you connect later; ticking only some pins it to those servers by name. A page is keyed by the
+brain's server name, its GBrain source and its slug, `gbrain:<server>/<source_id>/<slug>`, so two
+brains that each have a `default` source stay apart. Renaming a server makes its
+pages new sources in Knowledge. Brains often hold copies of the same pages, such
+as conversations synced into each: a page with the same slug and content as one
+already read from another brain is counted as a duplicate and never ingested twice. A similar
+page with a different context is ingested as its own source, cited to its own brain.
+
+A tested program does the import, and the run only executes it in Code Mode:
+the `knowledge-gbrain-ingest` skill's `gbrain-import.js` lists, reads,
+retains, publishes and verifies the pages in batches of 10 and moves the cursors
+only after a batch verifies. A run without Code Mode's `exec` tool stops with
+`Scribe status: failed`. Each page is one source page in Knowledge, keyed by the
+hash of its bytes: that is how a later run knows a page as unchanged, changed or
+new. A page that changes in GBrain gets a new source page that names the earlier
+one. GBrain's own `[[page]]` links are kept as
+connections: in a claim, a link to a page already imported becomes a link to
+that page's source in Knowledge, and any other becomes a `gbrain:` citation. A
+page missing from a later listing is never treated as deleted. Every page is
+imported verbatim. GBrain quotes a conversation
+page, or a page whose origin it cannot verify, when it answers a remote client;
+the scribe unwraps the quote and keeps the page's original bytes. A page too
+large to return whole is read in windows and joined, and one that cannot be read
+in full is left pending and retried on the next run. What GBrain withholds
+stays out: quarantined pages and the private sections it strips for remote
+readers are counted as skipped.
+
+The model's part is one small step per page. The program hands it one imported
+page at a time, in parts of about 16,000 characters with numbered lines, and the
+model answers with the claims worth keeping: a sentence, the lines that say it,
+a kind, and the subject it is about. The program writes each claim under the
+page's source, cites those lines, links it to the subject's page when Knowledge
+resolves that exact name to one page, and verifies it. A claim about a subject
+with no page keeps the name as a hint, and the Knowledge Consolidation scribe
+files it. A run's amount counts pages the model answered, nothing new is
+imported while a page waits, and a page nobody answered in three hand-outs keeps
+its source and is reported as left without claims.
+
+GBrain's own extractions are written as claims in code, with no model step: an
+`atom` page becomes one claim, kinded from its atom type and dated from its
+date, and an `event` page becomes a dated event claim, each citing the retained
+page. Bookkeeping pages (`extract_receipt`, `source-manifest`) are kept as
+sources only. Every other page (notes, conversations, people, companies,
+projects, concepts) goes through the model.
+
+**Keep learning** runs one after another until it has caught up: a run is due
+every minute, and the scheduler never starts one while the previous one is still
+running. Each run takes 15 pages through the model, and the next run continues
+from the checkpoint. A run that finds no page left asks the scheduler for its
+next check an hour later, so a caught-up scribe checks every hour. **Once** works
+through every page in one turn and schedules nothing. A page that cannot be
+verified stays pending and is counted. A large brain can take a day or more.
 
 ### The Slack plugin
 
@@ -292,6 +418,11 @@ one-time run ingests every pending meeting. Each amount is a target: a run
 stops short only when nothing is left that something outside the run holds
 back.
 
+A scheduled Learn from GBrain run takes 15 pages through the model, oldest
+change first, and imports atoms, events and bookkeeping pages in code without
+counting them; a one-time run works through every page. Unchanged and skipped
+pages don't count.
+
 A scheduled Learn from Slack run works toward ingesting 6 channels with new
 messages, oldest checkpoint first, so every channel gets its turn; a one-time
 run ingests every channel. Channels without new messages don't count.
@@ -304,7 +435,7 @@ verification still fails after a fix attempt.
 ## Controls
 
 Open a scribe for its schedule, next and last run, model, failure alert, and
-recent runs. Learn from Granola and Learn from Slack also show their plugin's
+recent runs. Learn from GBrain, Learn from Granola and Learn from Slack also show their plugin's
 state as their source; for Slack, it also says whether the account has a bot token and a user token.
 
 | Control            | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |

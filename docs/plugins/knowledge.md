@@ -87,6 +87,7 @@ and the **Knowledge** page in the Control UI:
 - **Keep your vault current with Scribes:** Open **Knowledge → Scribes** to
   turn on **Learn from conversations** (once or daily), **Learn from Granola**
   (meetings and transcripts), **Learn from Slack** (channels and threads),
+  **Learn from GBrain** (the pages of a GBrain brain),
   **Learn from Memory** (one-time import of `MEMORY.md`, daily notes, and
   `DREAMS.md`), or **Knowledge Consolidation** (weekly or nightly linking and
   page cleanup).
@@ -310,6 +311,7 @@ an autonomous ingestion engine.
 | `knowledge-correct`             | Correct or withdraw exact records and inspect affected knowledge.                                   |
 | `knowledge-entities`            | Resolve and enrich people, companies, projects, and concepts with sourced profiles.                 |
 | `knowledge-ingest`              | Ingest documents, articles, and conversations; learn lessons from sets of sources (`/learn`).       |
+| `knowledge-gbrain-ingest`       | Import the pages of GBrain brains with a tested batch program; enrich what it returns.              |
 | `knowledge-meeting-ingest`      | Ingest meeting transcripts with attendee enrichment, decisions, commitments, and chronology checks. |
 | `knowledge-recall`              | Answer from saved knowledge with inspectable citations. Read-only.                                  |
 | `knowledge-source-ingest`       | Incrementally ingest enumerable sources with snapshot manifests and diffing.                        |

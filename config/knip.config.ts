@@ -1670,6 +1670,11 @@ const config = {
     [`${BUNDLED_PLUGIN_ROOT_DIR}/kimi-coding`]: bundledPluginWorkspace(),
     [`${BUNDLED_PLUGIN_ROOT_DIR}/knowledge`]: {
       ...bundledPluginWorkspace([
+        // knowledge-gbrain-ingest runs its page reader by path, and loads its import program with skills.read.
+        "skills/knowledge-gbrain-ingest/scripts/gbrain-pages.mjs!",
+        "skills/knowledge-gbrain-ingest/scripts/gbrain-import.js!",
+        // Run by hand, once, in a vault an earlier GBrain import wrote bookkeeping pages into.
+        "skills/knowledge-gbrain-ingest/scripts/gbrain-retire-bookkeeping.js!",
         // knowledge-source-ingest/SKILL.md has agents run these bundled scripts by path.
         "skills/knowledge-source-ingest/scripts/chat-transcript.mjs!",
         "skills/knowledge-source-ingest/scripts/discrawl-normalize.mjs!",

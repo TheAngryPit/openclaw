@@ -1,5 +1,6 @@
 /** Scribe dialogs: the start dialog with each scribe's options and prompt, and the turn-off confirmation. */
 import { button, choice, el } from "./page-dom.js";
+import { gbrainFields } from "./scribe-gbrain-fields.js";
 import { slackFields } from "./scribe-slack-fields.js";
 import {
   CONVERSATIONS_SCHEDULE,
@@ -46,26 +47,36 @@ export function scribeTile(scribe: ScribeDefinition, size = 36) {
 }
 
 // What a needed plugin's readiness means, in the page's words.
-const PLUGIN_STATE: Record<PluginReadiness, (name: string) => string> = {
-  missing: (name) => `Needs the ${name} plugin, which is not installed`,
-  disabled: (name) => `Needs the ${name} plugin, which is turned off`,
-  "needs-sign-in": (name) => `${name} plugin installed, not connected to your ${name} account`,
-  ready: (name) => `${name} connected`,
+const PLUGIN_STATE: Record<PluginReadiness, (plugin: ScribePlugin) => string> = {
+  missing: ({ name, mcpTools }) =>
+    mcpTools
+      ? `Needs ${name}: install the ${name} plugin, or connect your own ${name} MCP server`
+      : `Needs the ${name} plugin, which is not installed`,
+  disabled: ({ name }) => `Needs the ${name} plugin, which is turned off`,
+  "needs-sign-in": ({ name }) => `${name} plugin installed, not connected to your ${name} account`,
+  "tools-hidden": ({ name, mcpTools = [] }) =>
+    `${name} connected, but it does not list ${mcpTools.join(" and ")} to OpenClaw`,
+  ready: ({ name }) => `${name} connected`,
 };
 /** One line for a needed plugin's readiness. */
 export const pluginStateText = (plugin: ScribePlugin, readiness: PluginReadiness) =>
-  PLUGIN_STATE[readiness](plugin.name);
+  PLUGIN_STATE[readiness](plugin);
 
 // The control that fixes a needed plugin, by readiness; a ready plugin needs none.
-const PLUGIN_ACTION: Record<Exclude<PluginReadiness, "ready">, (name: string) => string> = {
-  missing: (name) => `Install ${name}…`,
-  disabled: (name) => `Turn on ${name}…`,
-  "needs-sign-in": (name) => `Connect ${name}…`,
+const PLUGIN_ACTION: Record<Exclude<PluginReadiness, "ready">, (plugin: ScribePlugin) => string> = {
+  missing: ({ name, mcpTools }) => (mcpTools ? `Connect ${name}…` : `Install ${name}…`),
+  disabled: ({ name }) => `Turn on ${name}…`,
+  "needs-sign-in": ({ name }) => `Connect ${name}…`,
+  "tools-hidden": () => "How to fix…",
 };
+
+// Where the scribes guide says how to make a server list the tools a scribe reads with.
+const MCP_TOOLS_HELP = "https://docs.openclaw.ai/plugins/knowledge/scribes#connect-gbrain";
 
 /**
  * Button that opens the plugin's page under Plugins, where it is installed, turned on and signed
- * in to; a channel plugin connects its account on its own page (Channels for Slack). It leaves the
+ * in to; a channel plugin connects its account on its own page (Channels for Slack), and a server
+ * that hides the tools a scribe reads with links to the guide that fixes it. It leaves the
  * Knowledge page; the Scribes tab reads the new state when it loads again.
  */
 export function pluginButton(
@@ -75,14 +86,12 @@ export function pluginButton(
   className = "knowledge-button knowledge-primary knowledge-small",
 ) {
   const href =
-    readiness === "needs-sign-in" && plugin.channel
-      ? `${basePath}/${plugin.channel.accountPath}`
-      : `${basePath}/plugins/${plugin.catalogPath}`;
-  return button(
-    PLUGIN_ACTION[readiness](plugin.name),
-    () => window.location.assign(href),
-    className,
-  );
+    readiness === "tools-hidden"
+      ? MCP_TOOLS_HELP
+      : readiness === "needs-sign-in" && plugin.channel
+        ? `${basePath}/${plugin.channel.accountPath}`
+        : `${basePath}/plugins/${plugin.catalogPath}`;
+  return button(PLUGIN_ACTION[readiness](plugin), () => window.location.assign(href), className);
 }
 
 const count = (n: number, one: string, many = `${one}s`) =>
@@ -337,14 +346,20 @@ function pluginNotice(input: StartDialogInput) {
     el(
       "p",
       readiness === "ready"
-        ? `${state}. This scribe reads through the ${scribe.plugin.name} plugin.`
-        : `${state}. Connect it before starting this scribe.`,
+        ? scribe.plugin.mcpTools
+          ? `${state}. This scribe reads with its ${scribe.plugin.mcpTools.join(" and ")} tools.`
+          : `${state}. This scribe reads through the ${scribe.plugin.name} plugin.`
+        : scribe.plugin.mcpTools
+          ? `${state}. A run without its ${scribe.plugin.mcpTools.join(" and ")} tools stops and says why.`
+          : `${state}. Connect it before starting this scribe.`,
     ),
   );
   if (readiness !== "ready") {
     notice.append(pluginButton(input.basePath, scribe.plugin, readiness));
   }
-  return { node: notice, ready: readiness === "ready" };
+  // MCP tools are read from the agent's latest conversation, which can predate a fix to the
+  // server: they inform, and only a plugin the Gateway reports blocks the start.
+  return { node: notice, ready: readiness === "ready" || Boolean(scribe.plugin.mcpTools) };
 }
 
 // "How often" for the review scribe: weekly by default, or nightly after maintenance.
@@ -543,6 +558,12 @@ export function openStartDialog(input: StartDialogInput) {
     const fields = conversationFields(input.detection, changed);
     frame.body.append(...fields.nodes);
     mode = fields.mode;
+    options = fields.options;
+  } else if (scribe.id === "gbrain") {
+    const fields = gbrainFields(input.detection, changed);
+    frame.body.append(...fields.nodes);
+    mode = fields.mode;
+    valid = fields.valid;
     options = fields.options;
   } else if (scribe.id === "granola") {
     const fields = granolaFields(changed);

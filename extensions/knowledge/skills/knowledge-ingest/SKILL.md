@@ -35,7 +35,8 @@ These hold for the whole ingestion. Keep them in mind after compaction:
   run uses this workflow.
 - Short thoughts and snippets: `knowledge-capture`. Meetings:
   `knowledge-meeting-ingest`. Enumerable sources (channels, feeds, mailboxes):
-  `knowledge-source-ingest` for acquisition and overlap, then back here.
+  `knowledge-source-ingest` for acquisition and overlap, then back here. GBrain
+  brains: `knowledge-gbrain-ingest`.
 - Many conversations, transcripts or past sessions to learn from (`/learn`):
   [learning from a set of sources](references/learning.md).
 

@@ -22,12 +22,100 @@ it("lists On and Available scribes with honest detection and a tab count", async
   const view = await render();
   expect([...view.querySelectorAll(".knowledge-eyebrow")].map((n) => n.textContent)).toEqual([
     "On · 1",
-    "Available · 4",
+    "Available · 5",
   ]);
   expect(view.textContent).toContain("148 active · 1,204 archived conversations on Main");
   expect(view.textContent).toContain("Found Memory on Main · MEMORY.md 8 KB");
   expect(view.querySelector(".scribe-chip-on")?.textContent).toBe("On");
   expect(scribesTab.textContent).toBe("Scribes1");
+});
+
+it("starts the GBrain scribe from any GBrain the agent sees and explains a hidden one", async () => {
+  const gbrainRow = async (mcp: Record<string, string[]>) => {
+    const view = await fixture({ mcp }).render();
+    const row = [...view.querySelectorAll(".scribe-row")].find((node) =>
+      node.textContent?.includes("Learn from GBrain"),
+    )!;
+    const text = row.textContent;
+    const setUp = buttonNamed(row as HTMLElement, "Set up…").disabled;
+    document.body.replaceChildren();
+    return { text, setUp };
+  };
+  // No GBrain at all: the plugin is one way to connect, not the only one.
+  // The tools come from the latest conversation, which can predate a fix: they never block.
+  expect(await gbrainRow({})).toMatchObject({ setUp: false });
+  expect((await gbrainRow({})).text).toContain(
+    "Needs GBrain: install the GBrain plugin, or connect your own GBrain MCP server",
+  );
+  expect((await gbrainRow({})).text).toContain("Connect GBrain…");
+  // A GBrain the owner connected over stdio under their own name is enough.
+  const own = await gbrainRow({ brain: ["recall", "list_pages", "get_page", "request_tools"] });
+  expect(own).toMatchObject({ setUp: false });
+  expect(own.text).toContain("GBrain connected");
+  // GBrain's default listing: only the memory verbs and request_tools.
+  const verbs = await gbrainRow({ gbrain: ["recall", "remember", "request_tools"] });
+  expect(verbs).toMatchObject({ setUp: false });
+  expect(verbs.text).toContain(
+    "GBrain connected, but it does not list list_pages and get_page to OpenClaw",
+  );
+  expect(verbs.text).toContain("How to fix…");
+});
+
+// Opens Learn from GBrain's start dialog for an agent that sees these MCP servers.
+const openGbrainDialog = async (mcp: Record<string, string[]>) => {
+  const { render, page } = fixture({ mcp });
+  const row = [...(await render()).querySelectorAll(".scribe-row")].find((node) =>
+    node.textContent?.includes("Learn from GBrain"),
+  ) as HTMLElement;
+  buttonNamed(row, "Set up…").click();
+  return page.querySelector("dialog")!;
+};
+
+it("lets the GBrain dialog pick which brains the scribe reads", async () => {
+  const tools = ["list_pages", "get_page"];
+  const open = async (mcp: Record<string, string[]>) => {
+    const dialog = await openGbrainDialog(mcp);
+    const brains = [
+      ...dialog.querySelectorAll<HTMLInputElement>("input[id^=scribe-gbrain-brain-]"),
+    ];
+    return {
+      dialog,
+      brains,
+      prompt: () => dialog.querySelector("textarea")!.value,
+      start: buttonNamed(dialog, "Start"),
+    };
+  };
+  const three = await open({ "gbrain-team": tools, "gbrain-user": tools, "gbrain-docs": tools });
+  expect(three.dialog.textContent).toContain("brains you connect later are included too");
+  expect(three.brains.map((box) => box.checked)).toEqual([true, true, true]);
+  expect(three.prompt()).not.toContain("GBrain brains:");
+  three.brains[0]!.click();
+  expect(three.prompt()).toContain("- GBrain brains: gbrain-team and gbrain-user.");
+  expect(three.start.disabled).toBe(false);
+  three.brains[0]!.click();
+  expect(three.prompt()).not.toContain("GBrain brains:");
+  three.brains.forEach((box) => box.click());
+  expect(three.start.disabled).toBe(true);
+  document.body.replaceChildren();
+
+  const single = await open({ "gbrain-team": tools });
+  expect(single.brains).toEqual([]);
+  expect(single.dialog.textContent).not.toContain("Brains");
+  expect(single.prompt()).not.toContain("GBrain brains:");
+});
+
+it("offers Keep learning and Once in the GBrain dialog, over the pages the owner picks", async () => {
+  const dialog = await openGbrainDialog({ gbrain: ["list_pages", "get_page"] });
+  const radios = [...dialog.querySelectorAll<HTMLInputElement>("input[name=scribe-gbrain-often]")];
+  const since = dialog.querySelector<HTMLSelectElement>("select.scribe-select")!;
+  const prompt = () => dialog.querySelector("textarea")!.value;
+  expect(radios.map((radio) => radio.id)).toEqual(["scribe-gbrain-ongoing", "scribe-gbrain-once"]);
+  expect(prompt()).toContain("- Runs one after another while pages remain, then hourly");
+  since.value = "all";
+  since.dispatchEvent(new Event("change"));
+  radios[1]!.click();
+  expect(prompt()).toContain("- Runs once, now, in this turn. Nothing is scheduled.");
+  expect(prompt()).toContain("- GBrain pages: every page, whenever it last changed.");
 });
 
 it("asks for the Granola plugin before the Granola scribe can start", async () => {

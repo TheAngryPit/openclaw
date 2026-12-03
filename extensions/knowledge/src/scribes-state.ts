@@ -111,9 +111,10 @@ export type ScribeSnapshot = {
 /**
  * Whether a plugin a scribe needs can be used: not installed, turned off, installed but not
  * signed in to its service (for a channel plugin: no configured, running default account), or
- * ready.
+ * ready. A source read through MCP tools (`mcpTools`) is ready or missing by what the agent sees,
+ * and `tools-hidden` when its server answers but does not list the tools the scribe reads with.
  */
-export type PluginReadiness = "missing" | "disabled" | "needs-sign-in" | "ready";
+export type PluginReadiness = "missing" | "disabled" | "needs-sign-in" | "tools-hidden" | "ready";
 
 /** Readiness of the plugin `scribe` needs; undefined when it needs none or it was not read. */
 export const neededPluginState = (
@@ -129,6 +130,8 @@ export type ScribeDetection = {
   memoryFile?: { size?: number } | null;
   /** Readiness of the plugins scribes need, by plugin id. */
   plugins?: Record<string, PluginReadiness>;
+  /** MCP servers that list every GBrain tool, sorted: the brains the agent is connected to. */
+  gbrainBrains?: string[];
   /**
    * Which tokens a channel plugin's default account has usable, by plugin id. A field the
    * account did not report is absent, and so is a plugin that could not be read.
@@ -540,7 +543,11 @@ async function channelAccount(host: ScribeReader, channel: string) {
 async function pluginReadiness(
   host: ScribeReader,
   plugin: ScribePlugin,
-): Promise<{ readiness?: PluginReadiness; tokens?: AccountTokens }> {
+  agentId: string,
+): Promise<{ readiness?: PluginReadiness; tokens?: AccountTokens; brains?: string[] }> {
+  if (plugin.mcpTools) {
+    return (await mcpToolsReadiness(host, agentId, plugin.mcpTools)) ?? {};
+  }
   const result = await host
     .request<{
       plugin?: { installed?: boolean; enabled?: boolean };
@@ -576,6 +583,66 @@ async function pluginReadiness(
   };
 }
 
+/**
+ * Readiness of a source read through MCP tools, from the MCP tools one of the agent's sessions
+ * sees (tools.effective): ready when one server lists all of `tools`, whatever its name or
+ * transport. A server that lists some of them, or GBrain's `request_tools` without them, answers
+ * but hides them (GBrain lists only its memory verbs unless its server is started with a wider
+ * surface). Also the servers that list all of `tools`, sorted. Undefined when the agent has no
+ * session yet or the tools can't be read.
+ */
+async function mcpToolsReadiness(
+  host: ScribeReader,
+  agentId: string,
+  tools: readonly string[],
+): Promise<{ readiness?: PluginReadiness; brains: string[] } | undefined> {
+  const sessions = await host
+    .request<{ sessions?: { key?: unknown }[] }>("sessions.list", { agentId, limit: 1 })
+    .catch(() => undefined);
+  const sessionKey = sessions?.sessions?.[0]?.key;
+  if (typeof sessionKey !== "string") {
+    return undefined;
+  }
+  const effective = await host
+    .request<{
+      groups?: { tools?: { source?: string; mcpServer?: string; mcpToolName?: string }[] }[];
+      notices?: { id?: string }[];
+    }>("tools.effective", { agentId, sessionKey })
+    .catch(() => undefined);
+  if (!effective) {
+    return undefined;
+  }
+  const byServer = new Map<string, Set<string>>();
+  for (const tool of (effective.groups ?? []).flatMap((group) => group.tools ?? [])) {
+    if (tool.source === "mcp" && tool.mcpServer && tool.mcpToolName) {
+      byServer.set(
+        tool.mcpServer,
+        (byServer.get(tool.mcpServer) ?? new Set()).add(tool.mcpToolName),
+      );
+    }
+  }
+  const servers = [...byServer.values()];
+  const brains = [...byServer]
+    .filter(([, names]) => tools.every((name) => names.has(name)))
+    .map(([server]) => server)
+    .toSorted();
+  if (brains.length) {
+    return { readiness: "ready", brains };
+  }
+  // A session lists a server's tools only after a run connected it; until then nobody knows.
+  if (effective.notices?.some((notice) => notice.id === "mcp-not-yet-connected")) {
+    return undefined;
+  }
+  return {
+    readiness: servers.some(
+      (names) => names.has("request_tools") || tools.some((name) => names.has(name)),
+    )
+      ? "tools-hidden"
+      : "missing",
+    brains,
+  };
+}
+
 // The plugins scribes need, once each.
 const scribePlugins = () =>
   SCRIBES.flatMap((scribe) => scribe.plugin ?? []).filter(
@@ -583,13 +650,17 @@ const scribePlugins = () =>
   );
 
 // Readiness and account tokens by plugin id, leaving out what could not be read.
-async function detectPlugins(host: ScribeReader) {
+async function detectPlugins(host: ScribeReader, agentId: string) {
   const plugins = scribePlugins();
-  const states = await Promise.all(plugins.map((plugin) => pluginReadiness(host, plugin)));
+  const states = await Promise.all(plugins.map((plugin) => pluginReadiness(host, plugin, agentId)));
   const readiness: Record<string, PluginReadiness> = {};
   const tokens: Record<string, AccountTokens> = {};
+  let brains: string[] | undefined;
   plugins.forEach((plugin, i) => {
     const state = states[i]!;
+    if (plugin.id === "gbrain") {
+      brains = state.brains;
+    }
     if (state.readiness !== undefined) {
       readiness[plugin.id] = state.readiness;
     }
@@ -597,7 +668,7 @@ async function detectPlugins(host: ScribeReader) {
       tokens[plugin.id] = state.tokens;
     }
   });
-  return { readiness, tokens };
+  return { readiness, tokens, brains };
 }
 
 /** Facts the Available rows can show honestly. Failed reads leave their fields out. */
@@ -606,7 +677,7 @@ export async function detectSources(host: ScribeReader, agentId: string): Promis
     conversationCount(host, agentId, false),
     conversationCount(host, agentId, true),
     host.request<{ files?: unknown[] }>("agents.files.list", { agentId }),
-    detectPlugins(host),
+    detectPlugins(host, agentId),
   ]);
   const detection: ScribeDetection = {};
   if (active.status === "fulfilled" && active.value !== undefined) {
@@ -629,7 +700,10 @@ export async function detectSources(host: ScribeReader, agentId: string): Promis
     }
   }
   if (plugins.status === "fulfilled") {
-    const { readiness, tokens } = plugins.value;
+    const { readiness, tokens, brains } = plugins.value;
+    if (brains) {
+      detection.gbrainBrains = brains;
+    }
     if (Object.keys(readiness).length) {
       detection.plugins = readiness;
     }

@@ -155,6 +155,69 @@ describe("scribes catalog", () => {
     expect(once).toContain("including notes others shared, from the last 30 days.");
   });
 
+  it("writes a GBrain prompt that names the pages, the read-only rule and the source-ingest work", () => {
+    const prompt = setupPrompt(
+      scribeSetup("gbrain", "ongoing", defaultOptions("gbrain"), "America/Los_Angeles"),
+    );
+    expect(prompt).toContain(
+      [
+        "- Runs one after another while pages remain, then hourly America/Los_Angeles (cron `* * * * *`).",
+        "- GBrain pages: changed in the last 30 days.",
+        "- Each run: read 15 pages with the model; the rest is imported in code.",
+        "- When no page is left: ask for this automation's next check in 1h (automations tool, action `next_check`, in `1h`).",
+      ].join("\n"),
+    );
+    expect(prompt).toContain("declaration key `knowledge:scribe:gbrain`");
+    // The automation's pacing lets a run that finds nothing new ask for that later check.
+    expect(prompt).toContain('- pacing: `{"max":"1h"}`');
+    const runMessage = prompt.match(/Run message:\n\n```text\n([\s\S]+)\n```$/)?.[1] ?? "";
+    expect(runMessage).toContain(
+      'Follow "Learn from GBrain" in the "Scribe runs" section of the knowledge-gbrain-ingest skill',
+    );
+    expect(runMessage).toContain(
+      "Never write, edit, capture, remember or forget anything in GBrain.",
+    );
+    expect(checkRunMessage("gbrain", runMessage)).toEqual({ state: "current" });
+    const once = setupPrompt(scribeSetup("gbrain", "once", { since: "all" }, "UTC"));
+    expect(once).toContain("Runs once, now, in this turn.");
+    expect(once).toContain("- GBrain pages: every page, whenever it last changed.");
+    // A once run is no automation: it has no amount per run and no next check to ask for.
+    expect(once).not.toContain("Each run:");
+    expect(once).not.toContain("next_check");
+    expect(once).toContain("`Scribe status: done — <one sentence with counts: GBrain pages read,");
+    expect(prompt).not.toContain("GBrain brains:");
+  });
+
+  it("names the GBrain brains a run reads and still recognizes its own message", () => {
+    const options = { since: "30d", brains: ["gbrain", "gbrain-team", "gbrain-user"] } as const;
+    const prompt = setupPrompt(scribeSetup("gbrain", "ongoing", options, "UTC"));
+    expect(prompt).toContain(
+      [
+        "- GBrain pages: changed in the last 30 days.",
+        "- GBrain brains: gbrain, gbrain-team and gbrain-user.",
+        "- Each run: read 15 pages with the model; the rest is imported in code.",
+      ].join("\n"),
+    );
+    const message = prompt.match(/Run message:\n\n```text\n([\s\S]+)\n```$/)?.[1] ?? "";
+    expect(checkRunMessage("gbrain", message)).toEqual({ state: "current" });
+    const one = setupPrompt(
+      scribeSetup("gbrain", "once", { since: "all", brains: ["gbrain-team"] }, "UTC"),
+    );
+    expect(one).toContain("- GBrain brains: gbrain-team.");
+    const edited = `${message}\nAlso skip pages about the weather.`;
+    expect(checkRunMessage("gbrain", edited)).toEqual({ state: "custom" });
+  });
+
+  it("keeps a repaired GBrain automation's saved pacing and adds it when none is saved", () => {
+    const current = { schedule: { kind: "cron", expr: "* * * * *", tz: "UTC" } };
+    expect(repairPrompt("gbrain", current)).toContain('- pacing: `{"max":"1h"}`');
+    const saved = { pacing: { max: "30m" }, delivery: { mode: "none" } };
+    const kept = repairPrompt("gbrain", { ...current, saved });
+    expect(kept).toContain(JSON.stringify(saved));
+    expect(kept).not.toContain('- pacing: `{"max":"1h"}`');
+    expect(repairPrompt("granola", current)).not.toContain("pacing");
+  });
+
   it("writes a Slack prompt that names the channels, the opt-ins and the source-ingest work", () => {
     const prompt = setupPrompt(
       scribeSetup("slack", "ongoing", defaultOptions("slack"), "America/Los_Angeles"),
@@ -497,11 +560,12 @@ describe("scribes state", () => {
     expect(snapshots.map((s) => [s.scribe.id, s.status, s.session?.key, s.job?.id])).toEqual([
       ["claim-consolidation", "on", "s-review", "job-review"],
       ["conversations", "available", undefined, undefined],
+      ["gbrain", "available", undefined, undefined],
       ["granola", "available", undefined, undefined],
       ["memory", "done", "s-memory", undefined],
       ["slack", "available", undefined, undefined],
     ]);
-    expect(snapshots[3]!.result).toEqual({ state: "done", summary: "Saved 4" });
+    expect(snapshots[4]!.result).toEqual({ state: "done", summary: "Saved 4" });
     expect(request).toHaveBeenCalledWith("sessions.list", {
       agentId: "main",
       search: scribeLabel(memory),
@@ -626,13 +690,14 @@ describe("scribes state", () => {
 });
 
 describe("plugin readiness", () => {
-  // Slack is installed with no readable account state, so only Granola's readiness is known.
+  // Slack is installed with no readable account state and the agent has no session to read
+  // GBrain's tools from, so the answer only decides Granola's readiness.
   const read = async (answer: () => unknown) => {
     const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {
       if (method === "plugins.inspect") {
-        return params?.pluginId === "slack"
-          ? { plugin: { installed: true, enabled: true } }
-          : answer();
+        return params?.pluginId === "granola"
+          ? answer()
+          : { plugin: { installed: true, enabled: true } };
       }
       if (method === "sessions.list") {
         return { sessions: [], count: 0 };
@@ -646,6 +711,7 @@ describe("plugin readiness", () => {
     expect(request).toHaveBeenCalledWith("plugins.inspect", {
       pluginId: scribeById("granola")!.plugin!.id,
     });
+    expect(detection.plugins?.gbrain).toBeUndefined();
     return detection.plugins;
   };
 
@@ -680,6 +746,63 @@ describe("plugin readiness", () => {
         throw Object.assign(new Error("missing scope"), { gatewayCode: "UNAUTHORIZED" });
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("GBrain readiness", () => {
+  // MCP tools the agent's latest session sees, by server; a missing session reads as unknown.
+  const detect = async (servers?: Record<string, string[]>, notConnected = false) => {
+    const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "sessions.list") {
+        return { sessions: servers ? [{ key: "agent:main:main" }] : [], count: 0 };
+      }
+      if (method === "tools.effective") {
+        expect(params).toEqual({ agentId: "main", sessionKey: "agent:main:main" });
+        return {
+          groups: [
+            { tools: [{ source: "core", mcpToolName: "list_pages" }] },
+            {
+              tools: Object.entries(servers ?? {}).flatMap(([mcpServer, names]) =>
+                names.map((mcpToolName) => ({ source: "mcp", mcpServer, mcpToolName })),
+              ),
+            },
+          ],
+          ...(notConnected && { notices: [{ id: "mcp-not-yet-connected" }] }),
+        };
+      }
+      if (method === "plugins.inspect") {
+        expect(params?.pluginId).not.toBe("gbrain");
+        return { plugin: { installed: true, enabled: true } };
+      }
+      return { files: [] };
+    });
+    return detectSources({ request } as never, "main");
+  };
+  const read = async (servers?: Record<string, string[]>, notConnected = false) =>
+    (await detect(servers, notConnected)).plugins?.gbrain;
+
+  it("lists the brains the agent is connected to, sorted", async () => {
+    const tools = ["list_pages", "get_page", "recall"];
+    expect(
+      (await detect({ "gbrain-user": tools, github: ["x"], "gbrain-team": tools })).gbrainBrains,
+    ).toEqual(["gbrain-team", "gbrain-user"]);
+    expect((await detect({ a: ["list_pages"], b: ["get_page"] })).gbrainBrains).toEqual([]);
+    expect((await detect()).gbrainBrains).toBeUndefined();
+    expect((await detect({}, true)).gbrainBrains).toBeUndefined();
+  });
+
+  it("is ready when any MCP server lists list_pages and get_page, plugin or not", async () => {
+    expect(await read({ gbrain: ["list_pages", "get_page", "recall"] })).toBe("ready");
+    expect(await read({ "my-brain": ["get_page", "list_pages"], other: ["x"] })).toBe("ready");
+    // Both tools must come from one server.
+    expect(await read({ a: ["list_pages"], b: ["get_page"] })).toBe("tools-hidden");
+    expect(await read({ gbrain: ["recall", "remember", "request_tools"] })).toBe("tools-hidden");
+    expect(await read({ github: ["create_issue"] })).toBe("missing");
+    expect(await read({})).toBe("missing");
+    expect(await read()).toBeUndefined();
+    // A session lists a server's tools only once a run connected it.
+    expect(await read({}, true)).toBeUndefined();
+    expect(await read({ brain: ["list_pages", "get_page"] }, true)).toBe("ready");
   });
 });
 

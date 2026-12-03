@@ -27,8 +27,9 @@ const topics = [
   "meeting-entity-example.md",
 ];
 for (const name of (await readdir(root)).filter((entry) => entry.startsWith("knowledge-"))) {
-  // Automation setup routes to ingestion skills; it does not publish content.
-  if (name === "knowledge-automation") {
+  // Automation setup routes to ingestion skills, and the GBrain import's program writes every
+  // record itself: neither has the model publish content.
+  if (name === "knowledge-automation" || name === "knowledge-gbrain-ingest") {
     continue;
   }
   const files = [

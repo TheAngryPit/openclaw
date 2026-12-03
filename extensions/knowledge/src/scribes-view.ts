@@ -403,11 +403,13 @@ function availableRow(
       button("Details", () => openScribe(ui, scribe.id), "knowledge-quiet knowledge-small"),
     );
   }
-  // A needed plugin that is not ready comes first: the scribe can't start until it is.
+  // A needed plugin that is not ready comes first: the scribe can't start until it is. MCP tools
+  // read from the latest conversation can predate a fix to the server, so they only inform.
   const readiness = neededPluginState(scribe, detection);
-  const blocked = readiness && readiness !== "ready" ? readiness : undefined;
-  if (scribe.plugin && blocked) {
-    actions.append(pluginButton(ui.s.context.host.basePath, scribe.plugin, blocked));
+  const unready = readiness && readiness !== "ready" ? readiness : undefined;
+  const blocked = scribe.plugin?.mcpTools ? undefined : unready;
+  if (scribe.plugin && unready) {
+    actions.append(pluginButton(ui.s.context.host.basePath, scribe.plugin, unready));
   }
   const startButton = button(
     scribe.startLabel,

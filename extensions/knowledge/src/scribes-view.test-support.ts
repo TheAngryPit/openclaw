@@ -29,6 +29,8 @@ export function fixture(world: {
   canWrite?: boolean;
   /** plugins.inspect answer for the Granola plugin; absent reads as not installed. */
   granola?: { installed: boolean; enabled: boolean; authorized?: boolean };
+  /** MCP tools the agent's latest session sees, by server; absent means none. */
+  mcp?: Record<string, string[]>;
 }) {
   // HTMLDialogElement is incomplete in jsdom.
   Object.assign(HTMLDialogElement.prototype, {
@@ -50,7 +52,11 @@ export function fixture(world: {
           const row = world.sessions?.[params.search];
           return { sessions: row ? [row] : [] };
         }
-        return { sessions: [], count: 1, totalCount: params?.archived ? 1204 : 148 };
+        return {
+          sessions: [{ key: "agent:main:main" }],
+          count: 1,
+          totalCount: params?.archived ? 1204 : 148,
+        };
       }
       case "sessions.describe":
         return {
@@ -72,6 +78,16 @@ export function fixture(world: {
               status: "ok",
               summary: "Filed claims.\nScribe status: on — 9 filed · 2 pages created",
               model: "anthropic/claude",
+            },
+          ],
+        };
+      case "tools.effective":
+        return {
+          groups: [
+            {
+              tools: Object.entries(world.mcp ?? {}).flatMap(([mcpServer, names]) =>
+                names.map((mcpToolName) => ({ source: "mcp", mcpServer, mcpToolName })),
+              ),
             },
           ],
         };

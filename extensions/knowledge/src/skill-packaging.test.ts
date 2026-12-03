@@ -15,6 +15,7 @@ const names = [
   "knowledge-claim-consolidation",
   "knowledge-correct",
   "knowledge-entities",
+  "knowledge-gbrain-ingest",
   "knowledge-ingest",
   "knowledge-meeting-ingest",
   "knowledge-recall",
@@ -78,7 +79,14 @@ it("bundled skill payload includes all skill entrypoints, references and upstrea
   const files = new Set(skillFiles);
   for (const name of names) {
     expect(files.has(`skills/${name}/SKILL.md`)).toBeTruthy();
-    if (name === "knowledge-automation") {
+    if (name === "knowledge-gbrain-ingest") {
+      for (const file of ["gbrain-pages.mjs", "gbrain-import.js"]) {
+        expect(files.has(`skills/${name}/scripts/${file}`)).toBeTruthy();
+      }
+      expect(files.has(`skills/${name}/references/scribe-runs.md`)).toBeTruthy();
+    }
+    // These two publish nothing themselves, so they carry no shared publishing references.
+    if (name === "knowledge-automation" || name === "knowledge-gbrain-ingest") {
       continue;
     }
     expect(files.has(`skills/${name}/references/conventions.md`)).toBeTruthy();
