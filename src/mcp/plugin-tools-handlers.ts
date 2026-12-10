@@ -14,6 +14,7 @@ import { isToolResultError } from "../agents/tool-result-error.js";
 import { isAutomationsToolName } from "../agents/tools/automations-tool-name.js";
 import type { AnyAgentTool } from "../agents/tools/common.js";
 import { formatErrorMessage } from "../infra/errors.js";
+import { getPluginToolMeta } from "../plugins/tool-metadata.js";
 import { coerceChatContentText } from "../shared/chat-content.js";
 
 type CallPluginToolParams = {
@@ -58,7 +59,10 @@ function resolveJsonSchemaForTool(tool: AnyAgentTool): Tool["inputSchema"] {
   return { type: "object", properties: {} };
 }
 
-export function createPluginToolsMcpHandlers(tools: AnyAgentTool[]) {
+export function createPluginToolsMcpHandlers(
+  tools: AnyAgentTool[],
+  options: { advertisePluginReadOnly?: true } = {},
+) {
   const wrappedTools = tools.map((tool) => {
     if (isToolWrappedWithBeforeToolCallHook(tool)) {
       return rewrapToolWithBeforeToolCallHook(tool, undefined, { approvalMode: "report" });
@@ -79,12 +83,15 @@ export function createPluginToolsMcpHandlers(tools: AnyAgentTool[]) {
 
   return {
     listTools: async (): Promise<{
-      tools: { name: string; description: string; inputSchema: Tool["inputSchema"] }[];
+      tools: Tool[];
     }> => ({
       tools: wrappedTools.map((tool) => ({
         name: tool.name,
         description: tool.description ?? "",
         inputSchema: resolveJsonSchemaForTool(tool),
+        ...(options.advertisePluginReadOnly && getPluginToolMeta(tool)?.readOnly === true
+          ? { annotations: { readOnlyHint: true } }
+          : {}),
       })),
     }),
     callTool: async (

@@ -88,7 +88,11 @@ export function createPluginToolsMcpServer(params: {
   tools: AnyAgentTool[];
   sdkResourceHost?: LegacyPluginSdkResourceHost;
 }): Server {
-  return createToolsMcpServer({ name: "openclaw-plugin-tools", ...params });
+  return createToolsMcpServer({
+    name: "openclaw-plugin-tools",
+    ...params,
+    advertisePluginReadOnly: true,
+  });
 }
 
 export async function servePluginToolsMcp(): Promise<void> {

@@ -661,14 +661,12 @@ export type PluginManifestToolMetadata = PluginManifestCapabilityProviderMetadat
   profiles?: PluginManifestToolProfile[];
   /** Tool execution is safe to repeat after an incomplete model turn. */
   replaySafe?: boolean;
-  /** Tool execution can change durable state and failed attempts must remain visible. */
-  sideEffecting?: boolean;
   /** `always` asks Tool Search and Code Mode to keep the schema loaded, within a shared budget. */
   loading?: "always" | "deferred";
   /** Additional plugin-local operation IDs on a multi-operation tool. */
   policyOperations?: string[];
   readOnlyActions?: string[];
-};
+} & ({ readOnly: true; sideEffecting?: never } | { readOnly?: never; sideEffecting?: boolean });
 
 export type PluginManifestToolProfile = "minimal" | "coding" | "messaging" | "full";
 

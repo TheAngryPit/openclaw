@@ -58,8 +58,9 @@ export function createToolsMcpServer(params: {
   name: string;
   tools: AnyAgentTool[];
   sdkResourceHost?: LegacyPluginSdkResourceHost;
+  advertisePluginReadOnly?: true;
 }): Server {
-  const handlers = createPluginToolsMcpHandlers(params.tools);
+  const handlers = createPluginToolsMcpHandlers(params.tools, params);
   const server = new ToolsMcpServer(
     { name: params.name, version: VERSION },
     { capabilities: { tools: {} } },
