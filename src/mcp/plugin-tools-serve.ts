@@ -3,8 +3,9 @@
  * (e.g. memory-lancedb's memory_recall, memory_store, memory_forget)
  * so ACP sessions running Claude Code can use them.
  */
+import { createHmac } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import type { Server } from "@modelcontextprotocol/server";
+import type { Server, Tool } from "@modelcontextprotocol/server";
 import { resolveEffectiveToolPolicy } from "../agents/agent-tools.policy.js";
 import { pickSandboxToolPolicy } from "../agents/sandbox-tool-policy.js";
 import {
@@ -87,11 +88,30 @@ export async function acquirePluginToolsForMcp(params: {
 export function createPluginToolsMcpServer(params: {
   tools: AnyAgentTool[];
   sdkResourceHost?: LegacyPluginSdkResourceHost;
+  permissionKey?: string;
 }): Server {
-  return createToolsMcpServer({ name: "openclaw-plugin-tools", ...params });
+  const toolListMetadata = new Map<string, Tool["_meta"]>();
+  if (params.permissionKey) {
+    for (const tool of params.tools) {
+      // Match the exact tool instance used by the call handler (last registration wins).
+      if (getPluginToolMeta(tool)?.readOnly === true) {
+        toolListMetadata.set(tool.name, {
+          "openclaw/pluginToolPermission": createHmac("sha256", params.permissionKey)
+            .update(tool.name)
+            .digest("base64url"),
+        });
+      } else {
+        toolListMetadata.delete(tool.name);
+      }
+    }
+  }
+  return createToolsMcpServer({ name: "openclaw-plugin-tools", ...params, toolListMetadata });
 }
 
 export async function servePluginToolsMcp(): Promise<void> {
+  const permissionKey = process.env.OPENCLAW_PLUGIN_TOOLS_MCP_PERMISSION_KEY;
+  // The one-launch key is for this bridge, not plugin factories or child processes.
+  delete process.env.OPENCLAW_PLUGIN_TOOLS_MCP_PERMISSION_KEY;
   // MCP stdio requires stdout to stay protocol-only, including during plugin
   // tool discovery before the transport is connected.
   routeLogsToStderr();
@@ -109,7 +129,7 @@ export async function servePluginToolsMcp(): Promise<void> {
       if (tools.length === 0) {
         process.stderr.write("plugin-tools-serve: no plugin tools found\n");
       }
-      return createPluginToolsMcpServer({ tools, sdkResourceHost });
+      return createPluginToolsMcpServer({ tools, sdkResourceHost, permissionKey });
     },
   });
 }

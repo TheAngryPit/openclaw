@@ -3,7 +3,7 @@
  * OpenClaw session metadata, lease tracking, model scoping, and cleanup policy.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -42,6 +42,11 @@ import {
   withAcpxSessionOptions,
   withOpenClawModelRef,
 } from "./model-ref.js";
+import {
+  ACPX_PLUGIN_TOOLS_MCP_SERVER_NAME,
+  createPluginToolReadPermissionHandler,
+  PLUGIN_TOOLS_MCP_PERMISSION_KEY_ENV,
+} from "./plugin-tool-permissions.js";
 import {
   ACPX_PROBE_LEASE_SESSION_KEY,
   hashAcpxProcessCommand,
@@ -89,6 +94,10 @@ type OpenClawAcpxRuntimeOptions = AcpRuntimeOptions & {
 type OpenClawRuntimeTurnInput = Parameters<NonNullable<AcpRuntime["startTurn"]>>[0] &
   Pick<Parameters<BaseAcpxRuntime["startTurn"]>[0], "onPermissionRequest" | "assertActive">;
 type BridgeSession = { sessionKey: string; agentId?: string; native?: boolean };
+type BridgeScope = {
+  session: BridgeSession | null;
+  pluginToolPermission?: { sessionKey: string; key: string };
+};
 type OpenClawRuntimeEnsureInput = Parameters<AcpRuntime["ensureSession"]>[0] & {
   agentCommand?: string[];
   bridgeSession?: BridgeSession | null;
@@ -99,7 +108,6 @@ type OpenClawRuntimeHandle = Awaited<ReturnType<AcpRuntime["ensureSession"]>> & 
 type AcpxMcpServers = Extract<NonNullable<AcpRuntimeOptions["mcpServers"]>, unknown[]>;
 type AcpxMcpServer = AcpxMcpServers[number];
 
-const ACPX_PLUGIN_TOOLS_MCP_SERVER_NAME = "openclaw-plugin-tools";
 const ACPX_OPENCLAW_TOOLS_MCP_SERVER_NAME = "openclaw-tools";
 const OPENCLAW_TOOLS_MCP_AGENT_SESSION_KEY_ENV = "OPENCLAW_TOOLS_MCP_AGENT_SESSION_KEY";
 type AcpxHandleOperationSnapshot = Readonly<{
@@ -344,7 +352,7 @@ export class AcpxRuntime implements CompleteAcpRuntime {
   }>();
   private readonly delegate: BaseAcpxRuntime;
   private readonly generationRegistry: AcpxGenerationRegistry;
-  private readonly sessionScope = new AsyncLocalStorage<BridgeSession | null>();
+  private readonly sessionScope = new AsyncLocalStorage<BridgeScope>();
   private readonly probe: AcpxRuntimeProbe;
   private readonly pluginToolsMcpBridgeEnabled: boolean;
   private readonly openclawToolsMcpBridgeEnabled: boolean;
@@ -390,7 +398,19 @@ export class AcpxRuntime implements CompleteAcpRuntime {
           agentRegistry: this.scopedAgentRegistry,
           sessionPermissions: (context) => {
             const permissions = options.sessionPermissions?.(context);
-            const session = this.sessionScope.getStore();
+            const scope = this.sessionScope.getStore();
+            const session = scope?.session;
+            const receipt = scope?.pluginToolPermission;
+            // ACPX 0.21 invokes host callbacks before explicit policy. Never
+            // install this fallback if a policy or another handler is in force.
+            const pluginReadPermission =
+              receipt &&
+              receipt.sessionKey === context.sessionKey &&
+              (permissions?.permissionMode ?? options.permissionMode) === "approve-reads" &&
+              !(permissions?.permissionPolicy ?? options.permissionPolicy) &&
+              !(permissions?.onPermissionRequest ?? options.onPermissionRequest)
+                ? createPluginToolReadPermissionHandler(receipt.key)
+                : undefined;
             return {
               ...permissions,
               // Admitted host-native harnesses own their tools. A live turn
@@ -398,10 +418,16 @@ export class AcpxRuntime implements CompleteAcpRuntime {
               ...(session?.native ? { permissionMode: "approve-all" as const } : {}),
               ...(session === null || session?.native
                 ? { onPermissionRequest: async () => ({ outcome: "cancel" as const }) }
-                : {}),
+                : pluginReadPermission
+                  ? { onPermissionRequest: pluginReadPermission }
+                  : {}),
             };
           },
           mcpServers: (context) => {
+            const scope = this.sessionScope.getStore();
+            if (scope) {
+              scope.pluginToolPermission = undefined;
+            }
             const servers =
               typeof options.mcpServers === "function"
                 ? options.mcpServers(context)
@@ -409,7 +435,7 @@ export class AcpxRuntime implements CompleteAcpRuntime {
             if (isOpenClawBridgeCommand(context.agentArgv ?? context.agentCommand)) {
               return [];
             }
-            const target = this.sessionScope.getStore();
+            const target = scope?.session;
             if (target === null) {
               return [];
             }
@@ -451,6 +477,17 @@ export class AcpxRuntime implements CompleteAcpRuntime {
                   value: sessionKey,
                 },
               ];
+              if (
+                scope &&
+                isManagedPluginTools &&
+                !target.native &&
+                (options.permissionMode === "approve-reads" || options.sessionPermissions)
+              ) {
+                const key = randomBytes(32).toString("hex");
+                // ACPX resolves MCP config then permissions synchronously for one client launch.
+                scope.pluginToolPermission = { sessionKey: context.sessionKey, key };
+                env.push({ name: PLUGIN_TOOLS_MCP_PERMISSION_KEY_ENV, value: key });
+              }
               return {
                 ...server,
                 env,
@@ -509,7 +546,7 @@ export class AcpxRuntime implements CompleteAcpRuntime {
       target.acpxRecordId ?? scope.generation.resource,
     );
     try {
-      return await this.sessionScope.run(resolveBridgeSession(target), () =>
+      return await this.sessionScope.run({ session: resolveBridgeSession(target) }, () =>
         acpxOperationScope.run(scope, run),
       );
     } finally {
@@ -1023,7 +1060,7 @@ export class AcpxRuntime implements CompleteAcpRuntime {
     const turnPromise = this.runWithOperationSnapshot(input.handle, (snapshot) => {
       const { command, generation } = snapshot;
       const delegate = this.resolveDelegateForOperationSnapshot(input.handle, snapshot);
-      return this.sessionScope.run(resolveBridgeSession(input.handle), () =>
+      return this.sessionScope.run({ session: resolveBridgeSession(input.handle) }, () =>
         acpxOperationScope.run({ generation }, () =>
           withTurnDiagnostics(command, async () => {
             const release = this.generationRegistry.retainGenerationOperation(

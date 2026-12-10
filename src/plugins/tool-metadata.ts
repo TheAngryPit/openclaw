@@ -40,14 +40,13 @@ type PluginToolMeta = {
   optional: boolean;
   workspaceAccess?: boolean | "execute";
   replaySafe?: boolean;
-  sideEffecting?: boolean;
   /** Position in the manifest's `contracts.tools` for a tool marked `loading: "always"`. */
   alwaysLoadedRank?: number;
   trustedLocalMedia?: boolean;
   /** Node-claimed plugin ids can match denies, but cannot grant plugin-scoped access. */
   ownerUnverified?: true;
   mcp?: PluginToolMcpMeta;
-};
+} & ({ readOnly: true; sideEffecting?: never } | { readOnly?: never; sideEffecting?: boolean });
 
 const pluginToolMeta = new WeakMap<object, PluginToolMeta>();
 

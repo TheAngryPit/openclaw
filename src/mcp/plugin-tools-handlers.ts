@@ -58,7 +58,10 @@ function resolveJsonSchemaForTool(tool: AnyAgentTool): Tool["inputSchema"] {
   return { type: "object", properties: {} };
 }
 
-export function createPluginToolsMcpHandlers(tools: AnyAgentTool[]) {
+export function createPluginToolsMcpHandlers(
+  tools: AnyAgentTool[],
+  toolListMetadata?: ReadonlyMap<string, Tool["_meta"]>,
+) {
   const wrappedTools = tools.map((tool) => {
     if (isToolWrappedWithBeforeToolCallHook(tool)) {
       return rewrapToolWithBeforeToolCallHook(tool, undefined, { approvalMode: "report" });
@@ -78,14 +81,16 @@ export function createPluginToolsMcpHandlers(tools: AnyAgentTool[]) {
   const automationsEntry = automationsName ? toolMap.get(automationsName) : undefined;
 
   return {
-    listTools: async (): Promise<{
-      tools: { name: string; description: string; inputSchema: Tool["inputSchema"] }[];
-    }> => ({
-      tools: wrappedTools.map((tool) => ({
-        name: tool.name,
-        description: tool.description ?? "",
-        inputSchema: resolveJsonSchemaForTool(tool),
-      })),
+    listTools: async (): Promise<{ tools: Tool[] }> => ({
+      tools: wrappedTools.map((tool) => {
+        const meta = toolListMetadata?.get(tool.name);
+        return {
+          name: tool.name,
+          description: tool.description ?? "",
+          inputSchema: resolveJsonSchemaForTool(tool),
+          ...(meta ? { _meta: meta } : {}),
+        };
+      }),
     }),
     callTool: async (
       params: CallPluginToolParams,

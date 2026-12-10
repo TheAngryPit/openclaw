@@ -538,6 +538,11 @@ export function loadPluginManifest(
     return fail("invalid plugin manifest agentSkillsDir: must be one folder name");
   }
 
+  const toolMetadata = capabilityNormalizers.normalizePluginToolMetadata(raw.toolMetadata);
+  if (!toolMetadata.ok) {
+    return fail(`invalid plugin manifest toolMetadata: ${toolMetadata.error}`);
+  }
+
   const themesResult = normalizeManifestThemes(raw.themes, id, file.contents);
   if (!themesResult.ok) {
     return fail(`invalid plugin manifest themes: ${themesResult.error}`);
@@ -601,7 +606,7 @@ export function loadPluginManifest(
       musicGenerationProviderMetadata: capabilityNormalizers.normalizeCapabilityProviderMetadata(
         raw.musicGenerationProviderMetadata,
       ),
-      toolMetadata: capabilityNormalizers.normalizePluginToolMetadata(raw.toolMetadata),
+      toolMetadata: toolMetadata.metadata,
       configContracts: capabilityNormalizers.normalizeManifestConfigContracts(raw.configContracts),
       channelConfigs: setupNormalizers.normalizeChannelConfigs(raw.channelConfigs),
     },

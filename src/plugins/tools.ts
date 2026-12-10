@@ -769,7 +769,9 @@ function* resolvePluginToolsFromRegistry(
           optional: entry.optional || metadata?.optional === true,
           workspaceAccess: entry.workspaceAccess ?? true,
           replaySafe: metadata?.replaySafe === true,
-          sideEffecting: metadata?.sideEffecting === true,
+          ...(metadata?.readOnly === true
+            ? { readOnly: true }
+            : { sideEffecting: metadata?.sideEffecting === true }),
           ...(metadata?.loading === "always"
             ? { alwaysLoadedRank: manifestPlugin?.contracts?.tools?.indexOf(name) ?? 0 }
             : {}),

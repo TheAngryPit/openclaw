@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { SdkError, SdkErrorCode, Server } from "@modelcontextprotocol/server";
+import { SdkError, SdkErrorCode, Server, type Tool } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import type { AnyAgentTool } from "../agents/tools/common.js";
 import { throwCollectedErrors } from "../infra/error-graph-internal.js";
@@ -58,8 +58,9 @@ export function createToolsMcpServer(params: {
   name: string;
   tools: AnyAgentTool[];
   sdkResourceHost?: LegacyPluginSdkResourceHost;
+  toolListMetadata?: ReadonlyMap<string, Tool["_meta"]>;
 }): Server {
-  const handlers = createPluginToolsMcpHandlers(params.tools);
+  const handlers = createPluginToolsMcpHandlers(params.tools, params.toolListMetadata);
   const server = new ToolsMcpServer(
     { name: params.name, version: VERSION },
     { capabilities: { tools: {} } },

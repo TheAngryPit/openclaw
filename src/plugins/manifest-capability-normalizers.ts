@@ -420,8 +420,15 @@ export function normalizeCapabilityProviderMetadata(
 
 export function normalizePluginToolMetadata(
   value: unknown,
-): Record<string, PluginManifestToolMetadata> | undefined {
-  return normalizeNamedMetadataRecord(value, (rawMetadata) => {
+):
+  | { ok: true; metadata: Record<string, PluginManifestToolMetadata> | undefined }
+  | { ok: false; error: string } {
+  let conflict: string | undefined;
+  const metadata = normalizeNamedMetadataRecord(value, (rawMetadata, toolName) => {
+    if (rawMetadata.readOnly === true && rawMetadata.sideEffecting === true) {
+      conflict ??= toolName;
+      return undefined;
+    }
     const providerMetadata = normalizeCapabilityProviderMetadataEntry(rawMetadata);
     const profiles = normalizeTrimmedStringList(rawMetadata.profiles).filter(isPluginToolProfile);
     const policyOperations = normalizeOptionalTrimmedStringList(rawMetadata.policyOperations);
@@ -431,7 +438,11 @@ export function normalizePluginToolMetadata(
       ...(rawMetadata.optional === true ? { optional: true } : {}),
       ...(profiles.length > 0 ? { profiles } : {}),
       ...(rawMetadata.replaySafe === true ? { replaySafe: true } : {}),
-      ...(rawMetadata.sideEffecting === true ? { sideEffecting: true } : {}),
+      ...(rawMetadata.readOnly === true
+        ? { readOnly: true as const }
+        : rawMetadata.sideEffecting === true
+          ? { sideEffecting: true as const }
+          : {}),
       ...(rawMetadata.loading === "always" || rawMetadata.loading === "deferred"
         ? { loading: rawMetadata.loading }
         : {}),
@@ -440,6 +451,9 @@ export function normalizePluginToolMetadata(
     } satisfies PluginManifestToolMetadata;
     return Object.keys(metadata).length > 0 ? metadata : undefined;
   });
+  return conflict === undefined
+    ? { ok: true, metadata }
+    : { ok: false, error: `${conflict}: readOnly and sideEffecting cannot both be true` };
 }
 
 export function normalizeManifestCatalog(value: unknown): PluginManifestCatalog | undefined {
